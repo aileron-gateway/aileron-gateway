@@ -4,13 +4,9 @@
 package compression
 
 import (
-	"compress/gzip"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
-
-	"github.com/andybalholm/brotli"
 )
 
 const (
@@ -71,35 +67,27 @@ func (c *compression) Middleware(next http.Handler) http.Handler {
 
 		switch {
 		case !c.brotliDisabled && strings.Contains(encoding, brotliEncoding): // Brotli compression.
-			bw := c.bwPool.Get().(*brotli.Writer)
-			defer func() {
-				bw.Close()
-				bw.Reset(io.Discard)
-				c.bwPool.Put(bw)
-			}()
-			w = &compressionWriter{
+			cw := &compressionWriter{
 				ResponseWriter: w,
 				flush:          flushFunc(w),
-				writer:         bw,
+				pool:           &c.bwPool,
 				mimes:          c.mimes,
 				encoding:       brotliEncoding,
 				minimumSize:    c.minimumSize,
 			}
+			w = cw
+			defer cw.close()
 		case !c.gzipDisabled && strings.Contains(encoding, gzipEncoding): // Gzip compression.
-			gw := c.gwPool.Get().(*gzip.Writer)
-			defer func() {
-				gw.Close()
-				gw.Reset(io.Discard)
-				c.gwPool.Put(gw)
-			}()
-			w = &compressionWriter{
+			cw := &compressionWriter{
 				ResponseWriter: w,
 				flush:          flushFunc(w),
-				writer:         gw,
+				pool:           &c.gwPool,
 				mimes:          c.mimes,
 				encoding:       gzipEncoding,
 				minimumSize:    c.minimumSize,
 			}
+			w = cw
+			defer cw.close()
 		}
 
 		next.ServeHTTP(w, r)

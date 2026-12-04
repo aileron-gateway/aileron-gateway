@@ -4,11 +4,14 @@
 package compression
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"io"
@@ -247,7 +250,7 @@ func TestCompressionWriter(t *testing.T) {
 			cw := &compressionWriter{
 				ResponseWriter: rec,
 				flush:          flushFunc(rec),
-				writer:         &mockResettableWriter{},
+				pool:           &sync.Pool{New: func() any { return &mockResettableWriter{} }},
 				encoding:       tt.C.encoding,
 				mimes:          tt.C.mimes,
 				minimumSize:    tt.C.minimumSize,
@@ -443,4 +446,88 @@ func TestFlushFunc(t *testing.T) {
 		f := flushFunc(rw)
 		testutil.Diff(t, true, f == nil)
 	})
+}
+
+type mockHijacker struct {
+	http.ResponseWriter
+	hijacked bool
+}
+
+func (m *mockHijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	m.hijacked = true
+	return nil, nil, nil
+}
+
+func TestCompressionWriter_Unwrap(t *testing.T) {
+	t.Parallel()
+	t.Run("unwrap", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		cw := &compressionWriter{ResponseWriter: rec}
+		testutil.Diff(t, true, cw.Unwrap() == http.ResponseWriter(rec))
+	})
+	t.Run("hijack through ResponseController", func(t *testing.T) {
+		hj := &mockHijacker{ResponseWriter: httptest.NewRecorder()}
+		cw := &compressionWriter{ResponseWriter: hj}
+		_, _, err := http.NewResponseController(cw).Hijack()
+		testutil.Diff(t, nil, err)
+		testutil.Diff(t, true, hj.hijacked)
+	})
+}
+
+func TestCompressionWriter_FlushBeforeWrite(t *testing.T) {
+	t.Parallel()
+	newPool := func() *sync.Pool {
+		return &sync.Pool{New: func() any {
+			w, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
+			return resettableWriter(w)
+		}}
+	}
+	flushers := map[string]func(cw *compressionWriter){
+		"Flush":      func(cw *compressionWriter) { cw.Flush() },
+		"FlushError": func(cw *compressionWriter) { _ = cw.FlushError() },
+	}
+	for name, flush := range flushers {
+		t.Run(name+" compress", func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Content-Type", "text/plain")
+			cw := &compressionWriter{
+				ResponseWriter: rec,
+				flush:          flushFunc(rec),
+				pool:           newPool(),
+				encoding:       gzipEncoding,
+				mimes:          []string{"text/plain"},
+			}
+			flush(cw) // Flush before Write/WriteHeader.
+			testutil.Diff(t, true, cw.initialized)
+			testutil.Diff(t, http.StatusOK, rec.Code)
+			testutil.Diff(t, true, rec.Flushed)
+			testutil.Diff(t, gzipEncoding, rec.Header().Get("Content-Encoding"))
+			cw.Write([]byte("foo"))
+			flush(cw)
+			cw.Write([]byte("bar"))
+			testutil.Diff(t, nil, cw.close())
+			r, err := gzip.NewReader(rec.Body)
+			testutil.Diff(t, nil, err)
+			b, _ := io.ReadAll(r)
+			testutil.Diff(t, "foobar", string(b))
+		})
+		t.Run(name+" skip", func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Content-Type", "image/png")
+			cw := &compressionWriter{
+				ResponseWriter: rec,
+				flush:          flushFunc(rec),
+				pool:           newPool(),
+				encoding:       gzipEncoding,
+				mimes:          []string{"text/plain"},
+			}
+			flush(cw)
+			testutil.Diff(t, true, cw.initialized)
+			testutil.Diff(t, true, cw.shouldSkip)
+			testutil.Diff(t, "", rec.Header().Get("Content-Encoding"))
+			cw.Write([]byte("foo"))
+			testutil.Diff(t, nil, cw.close())
+			testutil.Diff(t, "foo", rec.Body.String())
+		})
+	}
 }

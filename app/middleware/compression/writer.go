@@ -23,7 +23,7 @@ func newBrotliWriterPool(level int) sync.Pool {
 	return sync.Pool{
 		New: func() any {
 			w := brotli.NewWriterLevel(io.Discard, level)
-			return w
+			return resettableWriter(w)
 		},
 	}
 }
@@ -38,7 +38,7 @@ func newGzipWriterPool(level int) sync.Pool {
 			// No errors are expected because we know the
 			// level is valid value.
 			w, _ := gzip.NewWriterLevel(io.Discard, level)
-			return w
+			return resettableWriter(w)
 		},
 	}
 }
@@ -58,9 +58,13 @@ type compressionWriter struct {
 	http.ResponseWriter
 	flush func() error
 
-	// writer is a gzip writer.
-	// This writer will be initialized with the embedded http.ResponseWriter
-	// when initializing. It is initialized by io.Discard before initialize method is called.
+	// pool is the pool of compression writers (gzip or brotli).
+	// A writer is taken from the pool only when the response is actually
+	// compressed, and returned to the pool by close.
+	pool *sync.Pool
+
+	// writer is the compression writer obtained from the pool.
+	// It is nil until initialize decides to compress the response.
 	writer resettableWriter
 
 	// encoding is the compression type string
@@ -89,11 +93,11 @@ type compressionWriter struct {
 }
 
 // initialize initializes this writer and wrapped HTTP response.
-func (w *compressionWriter) initialize(statsuCode int) {
+func (w *compressionWriter) initialize(statusCode int) {
 	w.initialized = true
 	wh := w.Header()
 
-	if statsuCode < 200 || statsuCode == 204 || statsuCode == 304 {
+	if statusCode < 200 || statusCode == 204 || statusCode == 304 {
 		w.shouldSkip = true        // Body is not allowed for these status code.
 		wh.Del("Content-Encoding") // Delete just in case.
 		return
@@ -128,6 +132,8 @@ func (w *compressionWriter) initialize(statsuCode int) {
 
 	wh.Set("Content-Encoding", ce) // Set the encoding by replacing existing one.
 	wh.Del("Content-Length")       // Delete Content-Length because the content will be compressed.
+
+	w.writer = w.pool.Get().(resettableWriter)
 	w.writer.Reset(w.ResponseWriter)
 }
 
@@ -160,10 +166,21 @@ func (w *compressionWriter) Write(data []byte) (int, error) {
 	return w.writer.Write(data)
 }
 
+// Unwrap returns the underlying http.ResponseWriter.
+// [net/http.ResponseController] uses this method to access
+// features such as Hijack and SetWriteDeadline of the underlying writer.
+func (w *compressionWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 // Flush flushes the internal compression writer.
 // [net/http.ResponseController].Flush supports this signature.
 func (w *compressionWriter) Flush() {
-	if !w.shouldSkip {
+	if !w.initialized {
+		// Flushing before WriteHeader implicitly sends status 200.
+		w.initialize(http.StatusOK)
+	}
+	if w.writer != nil {
 		_ = w.writer.Flush()
 	}
 	if w.flush != nil {
@@ -174,7 +191,11 @@ func (w *compressionWriter) Flush() {
 // FlushError flushes the internal compression writer.
 // [net/http.ResponseController].Flush supports this signature.
 func (w *compressionWriter) FlushError() error {
-	if !w.shouldSkip {
+	if !w.initialized {
+		// Flushing before WriteHeader implicitly sends status 200.
+		w.initialize(http.StatusOK)
+	}
+	if w.writer != nil {
 		if err := w.writer.Flush(); err != nil {
 			return err
 		}
@@ -183,6 +204,19 @@ func (w *compressionWriter) FlushError() error {
 		return w.flush()
 	}
 	return nil
+}
+
+// close closes the internal compression writer, if any,
+// and returns it to the pool.
+func (w *compressionWriter) close() error {
+	if w.writer == nil {
+		return nil
+	}
+	err := w.writer.Close()
+	w.writer.Reset(io.Discard) // Release the reference to the ResponseWriter.
+	w.pool.Put(w.writer)
+	w.writer = nil
+	return err
 }
 
 func flushFunc(rw http.ResponseWriter) func() error {
