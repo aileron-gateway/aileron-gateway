@@ -8,8 +8,8 @@ cloud.google.com/go v0.26.0/go.mod h1:aQUYkXzVsufM+DwF1aE+0xfcU+56JwCaLick0ClmMT
 github.com/BurntSushi/toml v0.3.1/go.mod h1:xHWCNGjB5oqiDr8zfno3MHue2Ht5sIBksp03qcyfWMU=
 github.com/agnivade/levenshtein v1.2.1 h1:EHBY3UOn1gwdy/VbFwgo4cxecRznFk7fKWN1KOX7eoM=
 github.com/agnivade/levenshtein v1.2.1/go.mod h1:QVVI16kDrtSuwcpd0p1+xMC6Z/VfhtCyDIjcwga4/DU=
-github.com/aileron-projects/go v0.0.0-alpha.19 h1:E5D14x3E1e7mF1yEbnopLwB3N1rztNE16AVeOxas7+w=
-github.com/aileron-projects/go v0.0.0-alpha.19/go.mod h1:1c7XOA6vWsK4Eee0+G6dPX5SM1X/ORME/1HinuCn7Rs=
+github.com/aileron-projects/go v0.0.0-alpha.20 h1:/1T32HAnqLxYgao7ADNVnmDDbSGndrb5yrFBKtH0SHQ=
+github.com/aileron-projects/go v0.0.0-alpha.20/go.mod h1:1c7XOA6vWsK4Eee0+G6dPX5SM1X/ORME/1HinuCn7Rs=
 github.com/andreyvit/diff v0.0.0-20170406064948-c7f18ee00883 h1:bvNMNQO63//z+xNgfBlViaCIJKLlCJ6/fmUseuG0wVQ=
 github.com/andreyvit/diff v0.0.0-20170406064948-c7f18ee00883/go.mod h1:rCTlJbsFo29Kk6CurOXKm700vrz8f0KW0JNfpkRJY/8=
 github.com/andybalholm/brotli v1.2.7 h1:UgafRPGMam5ySHfRkhthMqOFA6IFoeF3D7mWIDLjG5A=
